@@ -13,7 +13,7 @@ public interface InteractionScenarioRepository extends JpaRepository<Interaction
     List<InteractionScenario> findByOperationIdOrderByIdAsc(Long operationId);
 
     @EntityGraph(attributePaths = "operation")
-    Optional<InteractionScenario> findByIdAndOperationId(Long id, Long operationId);
+        Optional<InteractionScenario> findByIdAndOperationId(Long id, Long operationId);
 
     long countByOperationId(Long operationId);
 }

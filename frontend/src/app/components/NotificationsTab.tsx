@@ -16,6 +16,7 @@ const TYPE_COLORS: Record<AppNotification['type'], 'primary' | 'success' | 'erro
   request_submitted: 'primary',
   request_approved: 'success',
   request_rejected: 'error',
+  workflow: 'info', request_withdrawn: 'warning', organization_membership: 'info',
   operation_participant_added: 'info',
 };
 

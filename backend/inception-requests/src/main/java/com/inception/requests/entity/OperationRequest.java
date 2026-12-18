@@ -88,6 +88,9 @@ public class OperationRequest {
     @Column(name = "submitted_at")
     private Instant submittedAt;
 
+    @jakarta.persistence.Version
+    private long revision;
+
     @PrePersist
     void onCreate() {
         Instant now = Instant.now();

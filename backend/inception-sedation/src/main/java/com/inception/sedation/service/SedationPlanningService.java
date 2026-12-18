@@ -6,6 +6,7 @@ import com.inception.auth.entity.AppUser;
 import com.inception.auth.repository.AppUserRepository;
 import com.inception.auth.security.UserPrincipal;
 import com.inception.core.entity.InceptionOperation;
+import com.inception.core.entity.ParticipantRole;
 import com.inception.core.entity.OperationParticipant;
 import com.inception.core.entity.OperationPlanning;
 import com.inception.core.entity.OperationStatus;
@@ -95,7 +96,6 @@ public class SedationPlanningService {
         InceptionOperation operation = accessService.loadOperationForView(operationId, principal);
         OperationPlanning planning = loadPlanning(operation);
         ensureSedationEditable(operation, planning, principal);
-        accessService.requirePrivilege(principal, "INCEPTION_FIX_SEDATION");
 
         if (!planning.isArchitectureFixed()) {
             throw new RequestException("Сначала зафиксируйте архитектуру сна");
@@ -125,6 +125,8 @@ public class SedationPlanningService {
         OperationParticipant participant = participantRepository.findByIdAndOperationId(participantId, operation.getId())
                 .orElseThrow(() -> new RequestException("Участник не найден"));
 
+        if (level.getParticipants().stream().noneMatch(p->p.getId().equals(participantId)))
+            throw new RequestException("Участник не назначен на выбранный уровень");
         config.setLevel(level);
         config.setParticipant(participant);
         config.setCompound(payload.getCompound().trim());
@@ -138,10 +140,11 @@ public class SedationPlanningService {
         if (operation.getStatus() != OperationStatus.planning) {
             throw new RequestException("Редактирование доступно только в статусе «Планирование»");
         }
+        if (!planning.isArchitectureFixed()) throw new RequestException("Сначала зафиксируйте архитектуру сна");
         if (planning.isSedationFixed()) {
             throw new RequestException("Параметры седации уже зафиксированы");
         }
-        accessService.requirePrivilege(principal, "INCEPTION_MANAGE_SEDATION");
+        accessService.requireParticipantRole(operation, principal, ParticipantRole.chemist);
     }
 
     private OperationPlanning loadPlanning(InceptionOperation operation) {

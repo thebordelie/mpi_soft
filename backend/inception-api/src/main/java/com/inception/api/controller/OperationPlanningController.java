@@ -189,6 +189,6 @@ public class OperationPlanningController {
             @PathVariable Long operationId,
             @AuthenticationPrincipal UserPrincipal principal
     ) {
-        return planningService.fixScenarios(operationId, principal);
+            return planningService.fixScenarios(operationId, principal);
     }
 }

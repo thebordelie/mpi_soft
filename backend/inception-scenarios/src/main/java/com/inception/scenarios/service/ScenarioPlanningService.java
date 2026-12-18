@@ -6,6 +6,7 @@ import com.inception.auth.entity.AppUser;
 import com.inception.auth.repository.AppUserRepository;
 import com.inception.auth.security.UserPrincipal;
 import com.inception.core.entity.InceptionOperation;
+import com.inception.core.entity.ParticipantRole;
 import com.inception.core.entity.OperationParticipant;
 import com.inception.core.entity.OperationPlanning;
 import com.inception.core.entity.OperationStatus;
@@ -93,7 +94,6 @@ public class ScenarioPlanningService {
         InceptionOperation operation = accessService.loadOperationForView(operationId, principal);
         OperationPlanning planning = loadPlanning(operation);
         ensureScenariosEditable(operation, planning, principal);
-        accessService.requirePrivilege(principal, "INCEPTION_FIX_SCENARIOS");
 
         if (!planning.isArchitectureFixed()) {
             throw new RequestException("Сначала зафиксируйте архитектуру сна");
@@ -119,6 +119,9 @@ public class ScenarioPlanningService {
         DreamLevel level = dreamLevelRepository.findByIdAndOperationId(levelId, operation.getId())
                 .orElseThrow(() -> new RequestException("Уровень сна не найден"));
 
+        var allowed=level.getParticipants().stream().map(p->p.getId().toString()).toList();
+        if (!allowed.containsAll(payload.getParticipantIds()))
+            throw new RequestException("Назначьте участников сценария на выбранный уровень");
         scenario.setName(payload.getName().trim());
         scenario.setLevel(level);
         scenario.setDescription(payload.getDescription() != null ? payload.getDescription().trim() : "");
@@ -146,10 +149,11 @@ public class ScenarioPlanningService {
         if (operation.getStatus() != OperationStatus.planning) {
             throw new RequestException("Редактирование доступно только в статусе «Планирование»");
         }
+        if (!planning.isArchitectureFixed()) throw new RequestException("Сначала зафиксируйте архитектуру сна");
         if (planning.isScenariosFixed()) {
             throw new RequestException("Сценарии уже зафиксированы");
         }
-        accessService.requirePrivilege(principal, "INCEPTION_MANAGE_SCENARIOS");
+        accessService.requireParticipantRole(operation, principal, ParticipantRole.impersonator);
     }
 
     private OperationPlanning loadPlanning(InceptionOperation operation) {

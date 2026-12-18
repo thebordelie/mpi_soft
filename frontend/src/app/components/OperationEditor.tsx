@@ -129,7 +129,7 @@ export function OperationEditor({ operation, onSave, onCancel, hideTitle, saving
 
       {isLaunched && (
         <Alert severity="info" sx={{ mb: 3 }}>
-          Операция запущена — редактирование данных недоступно.
+          Операция запущена - редактирование данных недоступно.
         </Alert>
       )}
 

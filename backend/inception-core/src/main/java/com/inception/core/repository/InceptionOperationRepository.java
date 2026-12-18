@@ -27,5 +27,7 @@ public interface InceptionOperationRepository extends JpaRepository<InceptionOpe
     @Query("SELECT o FROM InceptionOperation o WHERE o.id = :id")
     Optional<InceptionOperation> findDetailedById(@Param("id") Long id);
 
+    Optional<InceptionOperation> findByRequestId(Long requestId);
+
     boolean existsByRequestId(Long requestId);
 }

@@ -16,6 +16,7 @@ public final class RequestMapper {
     public static RequestResponse toResponse(OperationRequest request) {
         return RequestResponse.builder()
                 .id(String.valueOf(request.getId()))
+                .revision(request.getRevision())
                 .status(request.getStatus())
                 .name(request.getName())
                 .description(request.getDescription())

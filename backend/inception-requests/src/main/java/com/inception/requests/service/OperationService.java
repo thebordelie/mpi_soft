@@ -37,6 +37,18 @@ import java.util.Set;
 @Service
 @RequiredArgsConstructor
 public class OperationService {
+    private final org.springframework.jdbc.core.JdbcTemplate db;
+
+    private void checkTeamChange(Long participantId) {
+        var links=db.queryForList("""
+                SELECT 'Уровень: '||l.name FROM dream_level_participants p JOIN dream_levels l ON p.level_id=l.id WHERE p.participant_id=?
+                UNION SELECT 'Событие: '||e.name FROM dream_key_event_participants p JOIN dream_key_events e ON p.key_event_id=e.id WHERE p.participant_id=?
+                UNION SELECT 'Сценарий: '||s.name FROM scenario_participants p JOIN interaction_scenarios s ON p.scenario_id=s.id WHERE p.participant_id=?
+                UNION SELECT 'Седация: '||compound FROM sedation_configs WHERE participant_id=?
+                """,String.class,participantId,participantId,participantId,participantId);
+        if (!links.isEmpty()) throw new RequestException("Сначала переназначьте зависимости. "+String.join(", ",links));
+    }
+
 
     private static final Map<ParticipantRole, String> ROLE_LABELS = Map.of(
             ParticipantRole.architect, "Архитектор",
@@ -84,6 +96,7 @@ public class OperationService {
         }
 
         return operations.stream()
+                .filter(operation -> operation.getArchivedAt()==null)
                 .map(operation -> OperationMapper.toResponse(
                         operation,
                         participantRepository.findByOperationId(operation.getId())
@@ -95,7 +108,8 @@ public class OperationService {
     public OperationResponse update(Long operationId, UpdateOperationPayload payload, UserPrincipal principal) {
         InceptionOperation operation = loadOperationForEdit(operationId, principal);
 
-        if (operation.getStatus() == OperationStatus.running
+        if (operation.getStatus()==OperationStatus.emergency || operation.getStatus()==OperationStatus.paused
+                || operation.getStatus() == OperationStatus.running
                 || operation.getStatus() == OperationStatus.completed
                 || operation.getStatus() == OperationStatus.cancelled) {
             throw new RequestException("Редактирование недоступно после запуска операции");
@@ -131,15 +145,25 @@ public class OperationService {
         }
         requirePrivilege(principal, "INCEPTION_CONFIRM_REQUEST");
 
+        db.queryForList("SELECT id FROM operation_requests WHERE id=? FOR UPDATE",requestId);
         OperationRequest request = requestRepository.findDetailedById(requestId)
                 .orElseThrow(() -> new RequestException("Заявка не найдена"));
 
         if (request.getOrganizer() == null || !request.getOrganizer().getId().equals(principal.getId())) {
             throw new RequestException("Заявка не назначена вам");
         }
+        if(request.getStatus()==RequestStatus.approved){
+            var existing=operationRepository.findByRequestId(requestId)
+                    .orElseThrow(()->new RequestException("Операция по заявке не найдена"));
+            if(existing.getArchivedAt()!=null) throw new RequestException("Операция уже в архиве");
+            return ApproveResponse.builder().request(RequestMapper.toResponse(request))
+                    .operation(OperationMapper.toResponse(existing,participantRepository.findByOperationId(existing.getId()))).build();
+        }
         if (request.getStatus() != RequestStatus.pending) {
             throw new RequestException("Одобрить можно только заявку на рассмотрении");
         }
+        if (payload.getRevision()==null || payload.getRevision()!=request.getRevision())
+            throw new RequestException("Заявка была изменена. Обновите список перед одобрением");
         if (operationRepository.existsByRequestId(requestId)) {
             throw new RequestException("Операция по этой заявке уже создана");
         }
@@ -164,36 +188,24 @@ public class OperationService {
 
         planningService.initPlanning(savedOperation);
 
-        List<OperationParticipant> savedParticipants = new ArrayList<>();
-        Set<String> addedLogins = new HashSet<>();
-
-        for (ParticipantPayload participantPayload : payload.getParticipants()) {
-            String login = participantPayload.getLogin() == null ? "" : participantPayload.getLogin().trim();
-            if (login.isEmpty()) {
-                throw new RequestException("Введите логин участника");
-            }
-            String loginKey = login.toLowerCase();
-            if (!addedLogins.add(loginKey)) {
-                throw new RequestException("Участник @" + login + " уже добавлен в команду");
-            }
-
-            ParticipantRole role = parseParticipantRole(participantPayload.getRole());
-
-            AppUser user = appUserRepository.findByLoginIgnoreCase(login)
-                    .filter(AppUser::isEnabled)
-                    .orElseThrow(() -> new RequestException(
-                            "Пользователь @" + login + " не зарегистрирован в системе"
-                    ));
-
-            OperationParticipant participant = new OperationParticipant();
-            participant.setOperation(savedOperation);
-            participant.setUser(user);
-            participant.setRole(role);
-            savedParticipants.add(participantRepository.save(participant));
+        if (payload.getTemplateId()!=null) {
+            var versions=db.queryForList("""
+                    SELECT v.plan::text AS plan,v.plan->>'goal' AS goal
+                    FROM operation_templates t JOIN template_versions v ON v.template_id=t.id AND v.version=t.published
+                    JOIN organizations o ON o.id=t.org_id JOIN organization_members m ON m.org_id=o.id
+                    WHERE m.user_id=? AND m.active AND o.active AND t.id=? AND t.published=? AND NOT t.archived FOR SHARE
+                    """,principal.getId(),payload.getTemplateId(),payload.getVersion());
+            if (versions.size()!=1) throw new RequestException("Версия шаблона недоступна. Выберите действующую публикацию.");
+            String goal=(String)versions.get(0).get("goal");
+            if (goal!=null && !goal.isBlank() && !goal.equals(request.getGoal().name()))
+                throw new RequestException("Цель шаблона не совпадает с целью заявки");
+            db.update("INSERT INTO operation_blueprints(operation_id,template_id,version,plan) VALUES(?,?,?,?::jsonb)",
+                    savedOperation.getId(),payload.getTemplateId(),payload.getVersion(),versions.get(0).get("plan"));
+            eventService.recordEvent(savedOperation,principal.getLogin(),"Применён шаблон",
+                    "№"+payload.getTemplateId()+" v"+payload.getVersion());
         }
-
         request.setStatus(RequestStatus.approved);
-        requestRepository.save(request);
+        requestRepository.saveAndFlush(request);
 
         eventService.recordEvent(
                 savedOperation,
@@ -201,15 +213,7 @@ public class OperationService {
                 "Создание операции",
                 "Операция \"" + savedOperation.getName() + "\" создана по заявке"
         );
-        for (OperationParticipant savedParticipant : savedParticipants) {
-            eventService.recordEvent(
-                    savedOperation,
-                    principal.getUsername(),
-                    "Добавление участника",
-                    "Участник @" + savedParticipant.getUser().getLogin()
-                            + " добавлен с ролью " + roleLabel(savedParticipant.getRole())
-            );
-        }
+
 
         notificationService.notifyUser(
                 request.getCustomer(),
@@ -220,21 +224,11 @@ public class OperationService {
                 "operation",
                 savedOperation.getId()
         );
-        for (OperationParticipant savedParticipant : savedParticipants) {
-            notificationService.notifyUser(
-                    savedParticipant.getUser(),
-                    NotificationType.operation_participant_added,
-                    "Назначение на операцию",
-                    "Вы назначены на операцию «" + savedOperation.getName()
-                            + "» с ролью " + roleLabel(savedParticipant.getRole()),
-                    "operation",
-                    savedOperation.getId()
-            );
-        }
+
 
         return ApproveResponse.builder()
                 .request(RequestMapper.toResponse(request))
-                .operation(OperationMapper.toResponse(savedOperation, savedParticipants))
+                .operation(OperationMapper.toResponse(savedOperation, List.of()))
                 .build();
     }
 
@@ -307,7 +301,10 @@ public class OperationService {
                 .orElseThrow(() -> new RequestException("Участник не найден"));
 
         ParticipantRole newRole = parseParticipantRole(payload.getRole());
+        if (participant.getRole()!=newRole) checkTeamChange(participantId);
         participant.setRole(newRole);
+        notificationService.notifyUser(participant.getUser(), NotificationType.workflow,
+                "Изменение роли",participant.getOperation().getName()+" · "+roleLabel(newRole),"operation",operationId);
 
         OperationParticipant saved = participantRepository.save(participant);
         eventService.recordEvent(
@@ -329,6 +326,9 @@ public class OperationService {
 
         InceptionOperation operation = participant.getOperation();
         String login = participant.getUser().getLogin();
+        checkTeamChange(participantId);
+        notificationService.notifyUser(participant.getUser(), NotificationType.workflow,
+                "Исключение из команды",operation.getName(),"operation",operationId);
         participantRepository.delete(participant);
 
         eventService.recordEvent(
@@ -380,6 +380,7 @@ public class OperationService {
             throw new RequestException("Требуется авторизация");
         }
         requirePrivilege(principal, "INCEPTION_MANAGE_PARTICIPANTS");
+        db.queryForList("SELECT id FROM operations WHERE id=? FOR UPDATE",operationId);
 
         InceptionOperation operation = operationRepository.findDetailedById(operationId)
                 .orElseThrow(() -> new RequestException("Операция не найдена"));
@@ -388,6 +389,8 @@ public class OperationService {
             throw new RequestException("Недостаточно прав для управления участниками");
         }
 
+        if (!List.of(OperationStatus.active,OperationStatus.planning).contains(operation.getStatus()))
+            throw new RequestException("Изменить команду можно до фиксации плана. При необходимости верните его на доработку.");
         return operation;
     }
 

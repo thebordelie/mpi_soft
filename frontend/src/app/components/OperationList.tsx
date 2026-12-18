@@ -33,14 +33,14 @@ export function OperationList({
   const getStatusColor = (status: Operation['status']) => {
     const colors: Record<Operation['status'], 'default' | 'primary' | 'success' | 'error' | 'warning' | 'info'> = {
       draft: 'default', planning: 'primary', active: 'warning',
-      ready: 'info', launch: 'warning', running: 'success', completed: 'success', cancelled: 'error',
+      ready: 'info', launch: 'warning', paused: 'warning', emergency: 'error', running: 'success', completed: 'success', cancelled: 'error',
     };
     return colors[status] ?? 'default';
   };
 
   const getStatusLabel = (status: Operation['status']) => ({
     draft: 'Черновик', planning: 'Планирование', active: 'В работе',
-    ready: 'Готова к запуску', launch: 'Запуск', running: 'Во сне', completed: 'Завершена', cancelled: 'Отменена',
+    ready: 'Готова к запуску', launch: 'Запуск', paused:'Приостановлена', emergency:'Аварийно завершена', running: 'Выполнение', completed: 'Завершена', cancelled: 'Отменена',
   }[status] ?? status);
 
   const canChangeStatus = (operation: Operation, newStatus: Operation['status']) => {
@@ -50,7 +50,7 @@ export function OperationList({
       active: ['planning', 'cancelled'],
       ready: ['running', 'cancelled'],
       running: ['completed', 'cancelled'],
-      completed: [],
+      paused: [], emergency: [], completed: [],
       cancelled: [],
     };
     return transitions[operation.status]?.includes(newStatus) ?? false;

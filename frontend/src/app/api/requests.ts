@@ -2,6 +2,7 @@ import { apiFetch } from './client';
 import type { OperationRequest, RequestGoal } from '../types';
 
 export interface RequestPayload {
+  revision?: number;
   name?: string;
   description?: string;
   plannedDate?: string;
@@ -17,6 +18,7 @@ export interface RequestPayload {
 }
 
 interface RequestDto {
+  revision: number;
   id: string;
   status: OperationRequest['status'];
   name: string;
@@ -40,6 +42,7 @@ interface RequestDto {
 export function toOperationRequest(dto: RequestDto): OperationRequest {
   return {
     id: dto.id,
+    revision: dto.revision,
     status: dto.status,
     name: dto.name,
     description: dto.description,

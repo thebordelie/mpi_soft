@@ -7,6 +7,7 @@ public enum OperationStatus {
     ready,
     launch,
     running,
+    paused, emergency,
     completed,
     cancelled
 }

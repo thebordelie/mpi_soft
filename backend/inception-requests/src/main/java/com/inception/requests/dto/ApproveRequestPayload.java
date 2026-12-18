@@ -11,6 +11,7 @@ import java.util.List;
 @Setter
 public class ApproveRequestPayload {
 
-    @Valid
-    private List<ParticipantPayload> participants = new ArrayList<>();
+    private Long revision;
+    private Long templateId;
+    private Integer version;
 }

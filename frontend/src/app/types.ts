@@ -1,9 +1,10 @@
-export type UserRole = 'organizer' | 'customer' | 'architect' | 'chemist' | 'impersonator' | 'extractor';
+export type UserRole = 'admin' | 'organizer' | 'customer' | 'architect' | 'chemist' | 'impersonator' | 'extractor';
 
 export type RequestGoal = 'inception' | 'extraction' | 'research' | 'training';
-export type RequestStatus = 'draft' | 'pending' | 'approved' | 'rejected';
+export type RequestStatus = 'withdrawn' | 'draft' | 'pending' | 'approved' | 'rejected';
 
 export interface OperationRequest {
+  revision?: number;
   id: string;
   status: RequestStatus;
   name: string;
@@ -60,7 +61,7 @@ export interface OperationCustomer {
 export interface Operation {
   id: string;
   name: string;
-  status: 'draft' | 'planning' | 'active' | 'ready' | 'launch' | 'running' | 'completed' | 'cancelled';
+  status: 'draft' | 'planning' | 'active' | 'ready' | 'launch' | 'running' | 'paused' | 'emergency' | 'completed' | 'cancelled';
   target: OperationTarget;
   customer: OperationCustomer;
   date: string;
@@ -83,7 +84,8 @@ export type NotificationType =
   | 'request_submitted'
   | 'request_approved'
   | 'request_rejected'
-  | 'operation_participant_added';
+  | 'operation_participant_added'
+  | 'workflow' | 'request_withdrawn' | 'organization_membership';
 
 export interface AppNotification {
   id: string;

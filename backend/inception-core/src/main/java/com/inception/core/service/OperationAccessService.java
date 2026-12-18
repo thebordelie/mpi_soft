@@ -15,7 +15,7 @@ import org.springframework.stereotype.Service;
 public class OperationAccessService {
 
     private final InceptionOperationRepository operationRepository;
-    private final OperationParticipantRepository participantRepository;
+        private final OperationParticipantRepository participantRepository;
 
     public InceptionOperation loadOperationForView(Long operationId, UserPrincipal principal) {
         if (principal == null) {
@@ -48,6 +48,12 @@ public class OperationAccessService {
     public boolean hasParticipantRole(Long operationId, Long userId, ParticipantRole role) {
         return participantRepository.findByOperationId(operationId).stream()
                 .anyMatch(p -> p.getUser().getId().equals(userId) && p.getRole() == role);
+    }
+
+    public void requireParticipantRole(InceptionOperation operation, UserPrincipal principal, ParticipantRole role) {
+        if (!hasParticipantRole(operation.getId(), principal.getId(), role)) {
+            throw new RequestException("Недостаточно прав для этой роли в операции");
+        }
     }
 
     public boolean hasPrivilege(UserPrincipal principal, String privilege) {

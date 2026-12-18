@@ -16,6 +16,11 @@ import java.time.Instant;
 @Order(Ordered.HIGHEST_PRECEDENCE)
 public class ApiExceptionHandler {
 
+    @ExceptionHandler(org.springframework.dao.OptimisticLockingFailureException.class)
+    public ResponseEntity<java.util.Map<String,String>> conflict() {
+        return ResponseEntity.status(409).body(java.util.Map.of("message","Данные изменились. Загрузите актуальную версию."));
+    }
+
     @ExceptionHandler(RequestException.class)
     public ResponseEntity<ErrorResponse> handleRequestException(RequestException ex, HttpServletRequest request) {
         ErrorResponse body = ErrorResponse.builder()

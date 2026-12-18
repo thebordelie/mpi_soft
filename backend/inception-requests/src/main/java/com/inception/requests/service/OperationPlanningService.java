@@ -36,6 +36,7 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class OperationPlanningService {
+    private final org.springframework.jdbc.core.JdbcTemplate db;
 
     private final InceptionOperationRepository operationRepository;
     private final OperationPlanningRepository planningRepository;
@@ -57,6 +58,7 @@ public class OperationPlanningService {
 
     @Transactional
     public OperationResponse changeStatus(Long operationId, ChangeStatusPayload payload, UserPrincipal principal) {
+        db.queryForList("SELECT id FROM operations WHERE id=? FOR UPDATE",operationId);
         InceptionOperation operation = accessService.loadOperationForView(operationId, principal);
         OperationPlanning planning = loadPlanning(operation);
         OperationStatus newStatus = parseStatus(payload.getStatus());
@@ -70,6 +72,11 @@ public class OperationPlanningService {
             if (current == OperationStatus.active) {
                 accessService.requireOrganizerOwner(operation, principal);
                 accessService.requirePrivilege(principal, "INCEPTION_START_PLANNING");
+                var roles=participantRepository.findByOperationId(operationId).stream().map(p->p.getRole()).toList();
+                if(!roles.containsAll(java.util.List.of(ParticipantRole.architect,ParticipantRole.chemist,ParticipantRole.impersonator)))
+                    throw new RequestException("Для планирования нужны архитектор, химик и имперсонатор");
+                if(!db.queryForList("SELECT operation_id FROM operation_blueprints WHERE operation_id=? AND mapping IS NULL",operationId).isEmpty())
+                    throw new RequestException("Сначала сопоставьте роли шаблона с командой");
                 operation.setStatus(OperationStatus.planning);
                 eventService.recordEvent(operation, principal.getUsername(),
                         "Начало планирования",
@@ -78,21 +85,6 @@ public class OperationPlanningService {
                 notifier.notifyAllParticipants(operation, NotificationType.operation_participant_added,
                         "Планирование начато",
                         "Операция «" + operation.getName() + "» переведена в режим планирования");
-            } else if (current == OperationStatus.ready) {
-                boolean isOrganizer = accessService.isOrganizerOwner(operation, principal)
-                        && accessService.hasPrivilege(principal, "INCEPTION_FINALIZE_OPERATION");
-                boolean isChemist = accessService.hasParticipantRole(operation.getId(), principal.getId(), ParticipantRole.chemist)
-                        && accessService.hasPrivilege(principal, "INCEPTION_CONFIRM_PASIV_READINESS");
-                if (!isOrganizer && !isChemist) {
-                    throw new RequestException("Недостаточно прав для возврата на планирование");
-                }
-                operation.setStatus(OperationStatus.planning);
-                planning.setSedationFixedAt(null);
-                planning.setSedationFixedBy(null);
-                launchService.resetLaunchSession(operation);
-                eventService.recordEvent(operation, principal.getUsername(),
-                        "Возврат на планирование",
-                        "Операция «" + operation.getName() + "» возвращена на этап планирования");
             } else {
                 throw new RequestException("Невозможно перевести операцию в планирование из текущего статуса");
             }
@@ -102,6 +94,17 @@ public class OperationPlanningService {
             }
             accessService.requireOrganizerOwner(operation, principal);
             accessService.requirePrivilege(principal, "INCEPTION_FINALIZE_OPERATION");
+            var team=participantRepository.findByOperationId(operationId).stream().map(p->p.getRole()).toList();
+            if(!team.containsAll(java.util.List.of(ParticipantRole.architect,ParticipantRole.chemist,ParticipantRole.impersonator)))
+                throw new RequestException("Восстановите состав команды перед фиксацией");
+            if (!db.queryForList("""
+                    SELECT s.id FROM sedation_configs s WHERE s.operation_id=? AND NOT EXISTS(
+                        SELECT FROM dream_level_participants p WHERE p.level_id=s.level_id AND p.participant_id=s.participant_id)
+                    UNION SELECT s.id FROM interaction_scenarios s JOIN scenario_participants t ON t.scenario_id=s.id
+                    WHERE s.operation_id=? AND NOT EXISTS(
+                        SELECT FROM dream_level_participants p WHERE p.level_id=s.level_id AND p.participant_id=t.participant_id)
+                    """,operationId,operationId).isEmpty())
+                throw new RequestException("Участники седации или сценария не назначены на уровень. Верните раздел на доработку");
             if (!planning.isFullyFixed()) {
                 throw new RequestException("Зафиксируйте архитектуру сна, параметры седации и сценарии");
             }
@@ -232,11 +235,11 @@ public class OperationPlanningService {
                         && accessService.isOrganizerOwner(operation, principal)
                         && accessService.hasPrivilege(principal, "INCEPTION_FINALIZE_OPERATION"))
                 .canEditArchitecture(planningPhase && !planning.isArchitectureFixed()
-                        && accessService.hasPrivilege(principal, "INCEPTION_MANAGE_DREAM_ARCHITECTURE"))
+                        && accessService.hasParticipantRole(operation.getId(), principal.getId(), ParticipantRole.architect))
                 .canEditSedation(planningPhase && !planning.isSedationFixed()
-                        && accessService.hasPrivilege(principal, "INCEPTION_MANAGE_SEDATION"))
+                        && accessService.hasParticipantRole(operation.getId(), principal.getId(), ParticipantRole.chemist))
                 .canEditScenarios(planningPhase && !planning.isScenariosFixed()
-                        && accessService.hasPrivilege(principal, "INCEPTION_MANAGE_SCENARIOS"))
+                        && accessService.hasParticipantRole(operation.getId(), principal.getId(), ParticipantRole.impersonator))
                 .build();
     }
 

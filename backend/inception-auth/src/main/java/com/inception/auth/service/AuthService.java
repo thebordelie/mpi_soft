@@ -43,6 +43,9 @@ public class AuthService {
         Role role = roleRepository.findByCodeIgnoreCase(request.getRole())
                 .orElseThrow(() -> new AuthException("Указана недопустимая роль"));
 
+        if ("admin".equalsIgnoreCase(role.getCode())) {
+            throw new AuthException("Роль администратора нельзя выбрать при регистрации");
+        }
         AppUser user = new AppUser();
         user.setLogin(request.getLogin().trim());
         user.setFullName(request.getFullName().trim());

@@ -13,7 +13,7 @@ public interface DreamLevelRepository extends JpaRepository<DreamLevel, Long> {
     List<DreamLevel> findByOperationIdOrderBySortOrderAscIdAsc(Long operationId);
 
     @EntityGraph(attributePaths = "operation")
-    Optional<DreamLevel> findByIdAndOperationId(Long id, Long operationId);
+        Optional<DreamLevel> findByIdAndOperationId(Long id, Long operationId);
 
     long countByOperationId(Long operationId);
 }

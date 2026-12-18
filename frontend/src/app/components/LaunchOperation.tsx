@@ -1,3 +1,4 @@
+import {apiFetch} from '../api/client';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Box, Typography, Button, Dialog, DialogTitle, DialogContent,
@@ -19,7 +20,7 @@ import {
   confirmSedation,
   rejectSedation,
   executeLaunch,
-  completeOperation,
+
   type LaunchState,
   type PasivConnectionDto,
   type PasivConnectionStatus,
@@ -87,7 +88,7 @@ export function LaunchOperation({
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejectDialogOpen, setRejectDialogOpen] = useState(false);
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false);
-  const [completeDialogOpen, setCompleteDialogOpen] = useState(false);
+
   const [rejectionReason, setRejectionReason] = useState('');
 
   const reload = useCallback(async () => {
@@ -104,6 +105,12 @@ export function LaunchOperation({
     fetchDreamLevels(operation.id).then(setDreamLevels).catch(() => setDreamLevels([]));
     reload();
   }, [operation.id, reload]);
+
+  useEffect(()=>{
+    if(operation.status!=='launch')return;
+    const timer=setInterval(()=>fetchLaunchState(operation.id).then(setLaunchState).catch(()=>setActionError('Состояние подготовки устарело')),1500);
+    return ()=>clearInterval(timer);
+  },[operation.id,operation.status]);
 
   const step = launchState?.currentStep ?? 0;
   const launched = step >= 2;
@@ -165,22 +172,13 @@ export function LaunchOperation({
       const result = await executeLaunch(operation.id);
       onOperationUpdate(result.operation);
       setLaunchState(result.launch);
+      onCancel();
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'Не удалось запустить операцию');
     }
   };
 
-  const handleCompleteOperation = async () => {
-    setCompleteDialogOpen(false);
-    setActionError('');
-    try {
-      const result = await completeOperation(operation.id);
-      onOperationUpdate(result.operation);
-      onCancel();
-    } catch (err) {
-      setActionError(err instanceof ApiError ? err.message : 'Не удалось завершить операцию');
-    }
-  };
+
 
   const connections = launchState?.pasivConnections ?? [];
   const sedationSummaries = launchState?.sedationSummaries ?? [];
@@ -284,7 +282,7 @@ export function LaunchOperation({
                               {sed.compound} · {sed.dosage} · {sed.durationHours}
                             </Typography>
                           ) : (
-                            <Typography variant="caption" color="text.secondary">—</Typography>
+                            <Typography variant="caption" color="text.secondary">-</Typography>
                           )}
                         </TableCell>
                         <TableCell align="center">
@@ -300,7 +298,7 @@ export function LaunchOperation({
                                 conn.connectionStatus === 'connecting' ? 'Подключение...' : 'Подключить'}
                             </Button>
                           ) : (
-                            <Typography variant="caption" color="text.secondary">—</Typography>
+                            <Typography variant="caption" color="text.secondary">-</Typography>
                           )}
                         </TableCell>
                       </TableRow>
@@ -388,7 +386,7 @@ export function LaunchOperation({
             )}
             {sedationReadiness === 'confirmed' && (
               <Alert severity="success" icon={<CheckCircle />} sx={{ mt: 2 }}>
-                Готовность к седации подтверждена — можно запускать операцию
+                Готовность к седации подтверждена - можно запускать операцию
               </Alert>
             )}
 
@@ -469,16 +467,7 @@ export function LaunchOperation({
 
             <Box sx={{ display: 'flex', justifyContent: 'flex-end', mt: 3, gap: 2 }}>
               <Button variant="outlined" onClick={onCancel}>Вернуться к операции</Button>
-              {canLaunchOperation && operation.status === 'running' && (
-                <Button
-                  variant="contained"
-                  color="success"
-                  startIcon={<Flag />}
-                  onClick={() => setCompleteDialogOpen(true)}
-                >
-                  Завершить операцию
-                </Button>
-              )}
+
             </Box>
           </Box>
         )}
@@ -500,8 +489,10 @@ export function LaunchOperation({
               <Typography variant="body1">{operation.target.fullName}</Typography>
             </Box>
             <Box>
-              <Typography variant="caption" color="text.secondary">Количество участников</Typography>
-              <Typography variant="body1">{connections.length} чел.</Typography>
+              <Typography variant="caption" color="text.secondary">Участники</Typography>
+              <Typography variant="body1">{connections.map(c=>c.participantName).join(', ')}</Typography>
+              <Typography>Уровни - {dreamLevels.map(l=>l.name).join(', ')}</Typography>
+              <Typography>Ожидаемая длительность - {sedationSummaries.length?Math.min(...sedationSummaries.map(s=>Number(s.durationHours)))+' ч':'не определена'}</Typography>
             </Box>
             <Alert severity="warning">
               После подтверждения операция получит статус <strong>Во сне</strong>.
@@ -509,7 +500,10 @@ export function LaunchOperation({
           </Stack>
         </DialogContent>
         <DialogActions>
-          <Button onClick={() => setConfirmDialogOpen(false)}>Отменить</Button>
+          <Button onClick={async()=>{
+            try {await apiFetch('/api/workflow/'+operation.id+'/cancel-launch',{method:'POST',body:'{}'});onCancel();}
+            catch(e){setActionError((e as Error).message);setConfirmDialogOpen(false);}
+          }}>Отменить запуск</Button>
           <Button variant="contained" color="success" startIcon={<PlayArrow />} onClick={handleConfirmLaunch}>
             Подтвердить запуск
           </Button>
@@ -534,22 +528,7 @@ export function LaunchOperation({
         </DialogActions>
       </Dialog>
 
-      <Dialog open={completeDialogOpen} onClose={() => setCompleteDialogOpen(false)} maxWidth="sm" fullWidth>
-        <DialogTitle sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
-          <Flag color="success" /> Завершение операции
-        </DialogTitle>
-        <DialogContent>
-          <Alert severity="warning" sx={{ mt: 1 }}>
-            Операция «{operation.name}» будет переведена в статус <strong>Завершена</strong>. Мониторинг PASIV будет остановлен.
-          </Alert>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={() => setCompleteDialogOpen(false)}>Отмена</Button>
-          <Button variant="contained" color="success" startIcon={<Flag />} onClick={handleCompleteOperation}>
-            Завершить операцию
-          </Button>
-        </DialogActions>
-      </Dialog>
+
     </Box>
   );
 }

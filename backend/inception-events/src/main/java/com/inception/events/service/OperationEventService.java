@@ -21,7 +21,7 @@ import java.util.List;
 public class OperationEventService {
 
     private final OperationEventRepository eventRepository;
-    private final InceptionOperationRepository operationRepository;
+        private final InceptionOperationRepository operationRepository;
     private final OperationAccessService accessService;
 
     @Transactional(readOnly = true)
@@ -42,6 +42,9 @@ public class OperationEventService {
 
         InceptionOperation operation = accessService.loadOperationForView(operationId, principal);
 
+        if (operation.getStatus()==com.inception.core.entity.OperationStatus.completed ||
+                operation.getStatus()==com.inception.core.entity.OperationStatus.emergency)
+            throw new RequestException("Журнал завершённой операции доступен только для чтения");
         return EventMapper.toResponse(recordEvent(
                 operation,
                 principal.getUsername(),

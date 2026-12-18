@@ -10,6 +10,7 @@ import lombok.Getter;
 public class RequestResponse {
 
     private String id;
+    private long revision;
     private RequestStatus status;
     private String name;
     private String description;

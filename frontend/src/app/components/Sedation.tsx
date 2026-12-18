@@ -108,7 +108,7 @@ export function Sedation({
   isOrganizer = false,
   onPlanningChange,
 }: SedationProps) {
-  const isLocked = operationStatus !== 'planning' || sedationFixed || !canEdit;
+  const isLocked = operationStatus !== 'planning' || !architectureFixed || sedationFixed || !canEdit;
 
   const [dreamLevels, setDreamLevels] = useState<DreamLevel[]>([]);
   const [configs, setConfigs] = useState<SedationConfig[]>([]);
@@ -130,9 +130,10 @@ export function Sedation({
     }
   }, [operationId]);
 
-  useEffect(() => { reload(); }, [reload]);
+  useEffect(() => { reload(); }, [reload, architectureFixed, sedationFixed]);
 
   const handleFixSedation = async () => {
+    if (isLocked) return;
     try {
       await fixSedation(operationId);
       onPlanningChange?.();
@@ -226,6 +227,7 @@ export function Sedation({
   };
 
   const handleSave = async () => {
+    if (isLocked) return;
     if (!validate()) return;
 
     const config: SedationConfig = {
@@ -256,6 +258,7 @@ export function Sedation({
   };
 
   const handleDelete = async (id: string) => {
+    if (isLocked) return;
     if (!confirm('Удалить конфигурацию седации?')) return;
     try {
       await deleteSedationConfig(operationId, id);
@@ -362,7 +365,10 @@ export function Sedation({
         </Card>
       )}
 
-      {!architectureFixed && (
+      {operationStatus === 'planning' && architectureFixed && !sedationFixed && !canEdit && (
+        <Alert severity="info" sx={{ mb: 2 }}>Седацию настраивает участник с ролью «Химик» в этой операции.</Alert>
+      )}
+      {operationStatus === 'planning' && !architectureFixed && (
         <Alert severity="info" sx={{ mb: 2 }}>Сначала должна быть зафиксирована архитектура сна.</Alert>
       )}
 
@@ -399,7 +405,7 @@ export function Sedation({
                     <TableCell>Длительность</TableCell>
                     <TableCell>Способ введения</TableCell>
                     <TableCell>Время в сне</TableCell>
-                    <TableCell align="right">Действия</TableCell>
+                    {!isLocked && <TableCell align="right">Действия</TableCell>}
                   </TableRow>
                 </TableHead>
                 <TableBody>
@@ -416,10 +422,10 @@ export function Sedation({
                           size="small" color="primary"
                         />
                       </TableCell>
-                      <TableCell align="right">
+                      {!isLocked && <TableCell align="right">
                         <IconButton size="small" onClick={() => openEdit(config)}><Edit fontSize="small" /></IconButton>
                         <IconButton size="small" onClick={() => handleDelete(config.id)}><Delete fontSize="small" /></IconButton>
-                      </TableCell>
+                      </TableCell>}
                     </TableRow>
                   ))}
                 </TableBody>
@@ -429,7 +435,7 @@ export function Sedation({
         ))
       )}
 
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="md" fullWidth scroll="paper">
+      <Dialog open={!isLocked && dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="md" fullWidth scroll="paper">
         <DialogTitle>{editingConfig ? 'Редактировать седацию' : 'Настроить седацию'}</DialogTitle>
         <DialogContent dividers>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>

@@ -133,10 +133,10 @@ export interface ApproveResult {
 
 export async function approveRequest(
   requestId: string,
-  participants: { login: string; role: ParticipantRole }[],
+  revision: number, templateId?: number, version?: number,
 ): Promise<ApproveResult> {
   return apiFetch<ApproveResult>(`/api/requests/${requestId}/approve`, {
     method: 'POST',
-    body: JSON.stringify({ participants }),
+    body: JSON.stringify({ revision, templateId, version }),
   });
 }

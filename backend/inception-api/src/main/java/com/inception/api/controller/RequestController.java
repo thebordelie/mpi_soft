@@ -80,6 +80,12 @@ public class RequestController {
         return requestService.reject(id, payload, principal);
     }
 
+    @PostMapping("/{id}/withdraw")
+    public RequestResponse withdraw(@PathVariable Long id, @RequestParam long revision,
+                                    @AuthenticationPrincipal UserPrincipal principal) {
+        return requestService.withdraw(id, revision, principal);
+    }
+
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(

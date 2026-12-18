@@ -82,7 +82,7 @@ export function Scenarios({
   isOrganizer = false,
   onPlanningChange,
 }: ScenariosProps) {
-  const isLocked = operationStatus !== 'planning' || scenariosFixed || !canEdit;
+  const isLocked = operationStatus !== 'planning' || !architectureFixed || scenariosFixed || !canEdit;
 
   const [dreamLevels, setDreamLevels] = useState<DreamLevel[]>([]);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
@@ -104,9 +104,10 @@ export function Scenarios({
     }
   }, [operationId]);
 
-  useEffect(() => { reload(); }, [reload]);
+  useEffect(() => { reload(); }, [reload, architectureFixed, scenariosFixed]);
 
   const handleFixScenarios = async () => {
+    if (isLocked) return;
     try {
       await fixScenarios(operationId);
       onPlanningChange?.();
@@ -181,6 +182,7 @@ export function Scenarios({
   };
 
   const handleSave = () => {
+    if (isLocked) return;
     if (!validate()) return;
     commitSave(buildScenario());
   };
@@ -234,7 +236,10 @@ export function Scenarios({
         </Box>
       </Box>
 
-      {!architectureFixed && (
+      {operationStatus === 'planning' && architectureFixed && !scenariosFixed && !canEdit && (
+        <Alert severity="info" sx={{ mb: 2 }}>Сценарии редактирует участник с ролью «Имперсонатор» в этой операции.</Alert>
+      )}
+      {operationStatus === 'planning' && !architectureFixed && (
         <Alert severity="info" sx={{ mb: 2 }}>Сначала должна быть зафиксирована архитектура сна.</Alert>
       )}
 
@@ -262,10 +267,10 @@ export function Scenarios({
                   <AccordionSummary expandIcon={<ExpandMore />}>
                     <Box sx={{ display: 'flex', justifyContent: 'space-between', width: '100%', pr: 1, alignItems: 'center' }}>
                       <Typography sx={{ fontWeight: 500 }}>{scenario.name}</Typography>
-                      <Box onClick={e => e.stopPropagation()}>
+                      {!isLocked && <Box onClick={e => e.stopPropagation()}>
                         <IconButton size="small" onClick={() => openEdit(scenario)}><Edit fontSize="small" /></IconButton>
                         <IconButton size="small" onClick={() => handleDelete(scenario.id)}><Delete fontSize="small" /></IconButton>
-                      </Box>
+                      </Box>}
                     </Box>
                   </AccordionSummary>
                   <AccordionDetails>
@@ -301,7 +306,7 @@ export function Scenarios({
         ))
       )}
 
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="md" fullWidth scroll="paper">
+      <Dialog open={!isLocked && dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="md" fullWidth scroll="paper">
         <DialogTitle>{editingScenario ? 'Редактировать сценарий' : 'Добавить сценарий'}</DialogTitle>
         <DialogContent dividers>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
@@ -392,7 +397,7 @@ export function Scenarios({
         </DialogActions>
       </Dialog>
 
-      <Dialog open={activeConfirmOpen} onClose={() => setActiveConfirmOpen(false)} maxWidth="xs" fullWidth>
+      <Dialog open={!isLocked && activeConfirmOpen} onClose={() => setActiveConfirmOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Требуется подтверждение</DialogTitle>
         <DialogContent>
           <Alert severity="warning" sx={{ mb: 2 }}>

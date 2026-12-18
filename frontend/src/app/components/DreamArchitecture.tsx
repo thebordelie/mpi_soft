@@ -8,7 +8,7 @@ import {
 } from '@mui/material';
 import {
   Add, Delete, Edit, ArrowDownward, ArrowForward,
-  Event as EventIcon, Person, Warning, Lock,
+  Event as EventIcon, Person, Lock,
 } from '@mui/icons-material';
 import { Participant, DreamLevel, KeyEvent } from '../types';
 import {
@@ -75,9 +75,10 @@ export function DreamArchitecture({
 
   useEffect(() => {
     reload();
-  }, [reload]);
+  }, [reload, architectureFixed]);
 
   const handleFixArchitecture = async () => {
+    if (isLocked) return;
     try {
       await fixArchitecture(operationId);
       onPlanningChange?.();
@@ -178,6 +179,7 @@ export function DreamArchitecture({
   };
 
   const handleSave = () => {
+    if (isLocked) return;
     if (!validate()) return;
 
     const conflict = checkConflicts(form.parentLevelId);
@@ -188,6 +190,7 @@ export function DreamArchitecture({
   };
 
   const handleDelete = async (id: string) => {
+    if (isLocked) return;
     if (!confirm('Удалить уровень сна?')) return;
     try {
       await deleteDreamLevel(operationId, id);
@@ -259,9 +262,9 @@ export function DreamArchitecture({
         </Box>
       </Box>
 
-      {isLocked && (
-        <Alert severity="info" sx={{ mb: 3 }} icon={<Warning />}>
-          Операция не в статусе «Планирование» или архитектура зафиксирована — редактирование недоступно.
+      {operationStatus === 'planning' && !architectureFixed && !canEdit && (
+        <Alert severity="info" sx={{ mb: 3 }}>
+          Архитектуру редактирует участник с ролью «Архитектор» в этой операции.
         </Alert>
       )}
 
@@ -347,10 +350,10 @@ export function DreamArchitecture({
                         </Box>
                       )}
                     </Box>
-                    <Box sx={{ ml: 2, display: 'flex', gap: 0.5 }}>
+                    {!isLocked && <Box sx={{ ml: 2, display: 'flex', gap: 0.5 }}>
                       <IconButton size="small" onClick={() => openEdit(level)} title="Редактировать"><Edit /></IconButton>
                       <IconButton size="small" onClick={() => handleDelete(level.id)} title="Удалить"><Delete /></IconButton>
-                    </Box>
+                    </Box>}
                   </Box>
                 </Paper>
               </Box>
@@ -359,7 +362,7 @@ export function DreamArchitecture({
         </Box>
       )}
 
-      <Dialog open={dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="md" fullWidth scroll="paper">
+      <Dialog open={!isLocked && dialogOpen} onClose={() => setDialogOpen(false)} maxWidth="md" fullWidth scroll="paper">
         <DialogTitle>{editingLevel ? 'Редактировать уровень' : 'Добавить уровень сна'}</DialogTitle>
         <DialogContent dividers>
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2.5 }}>
@@ -404,7 +407,7 @@ export function DreamArchitecture({
                   setConflictWarning('');
                 }}
               >
-                <MenuItem value="">— Корневой уровень (без родителя)</MenuItem>
+                <MenuItem value="">- Корневой уровень (без родителя)</MenuItem>
                 {levels
                   .filter(l => !editingLevel || l.id !== editingLevel.id)
                   .map(l => (
@@ -510,7 +513,7 @@ export function DreamArchitecture({
         </DialogActions>
       </Dialog>
 
-      <Dialog open={activeConfirmOpen} onClose={() => setActiveConfirmOpen(false)} maxWidth="xs" fullWidth>
+      <Dialog open={!isLocked && activeConfirmOpen} onClose={() => setActiveConfirmOpen(false)} maxWidth="xs" fullWidth>
         <DialogTitle>Требуется подтверждение</DialogTitle>
         <DialogContent>
           <Alert severity="warning" sx={{ mb: 2 }}>

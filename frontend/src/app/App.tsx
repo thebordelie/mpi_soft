@@ -1,3 +1,4 @@
+import { Records } from './components/Workflow';
 import { useEffect, useState, useCallback } from 'react';
 import { OperationList } from './components/OperationList';
 import { OperationEditor } from './components/OperationEditor';
@@ -5,6 +6,7 @@ import { OperationDetail } from './components/OperationDetail';
 import { LoginPage } from './components/LoginPage';
 import { RegisterPage } from './components/RegisterPage';
 import { Operation, User, UserRole, Participant, AuthSession } from './types';
+import { Organizations } from './components/Organizations';
 import { RequestsTab } from './components/RequestsTab';
 import { NotificationsTab } from './components/NotificationsTab';
 import { meRequest } from './api/auth';
@@ -22,6 +24,7 @@ import { Logout, Close } from '@mui/icons-material';
 type AuthScreen = 'login' | 'register' | 'app';
 
 const ROLE_LABELS: Record<UserRole, string> = {
+  admin: 'Администратор',
   organizer: 'Организатор',
   customer: 'Заказчик',
   architect: 'Архитектор',
@@ -154,14 +157,14 @@ function AppMain({ session, currentUser, onLogout }: AppMainProps) {
   const canStartPlanning = hasPrivilege(session, 'INCEPTION_START_PLANNING');
   const canFinalizeOperation = hasPrivilege(session, 'INCEPTION_FINALIZE_OPERATION');
   const canLaunchOperation = hasPrivilege(session, 'INCEPTION_LAUNCH_OPERATION');
-  const canConfirmPasiv = hasPrivilege(session, 'INCEPTION_CONFIRM_PASIV_READINESS');
   const showOperationsTab = canCreateOperation
     || hasPrivilege(session, 'INCEPTION_VIEW_OPERATIONS')
     || hasPrivilege(session, 'INCEPTION_VIEW_ASSIGNED_OPERATIONS');
 
-  type MainTab = 'operations' | 'requests' | 'notifications';
+  const admin = hasPrivilege(session, 'INCEPTION_MANAGE_ORGANIZATIONS');
+  type MainTab = 'archive' | 'reports' | 'organizations' | 'operations' | 'requests' | 'notifications';
   const [activeMainTab, setActiveMainTab] = useState<MainTab>(
-    showOperationsTab ? 'operations' : canViewRequests ? 'requests' : 'notifications',
+    admin ? 'organizations' : showOperationsTab ? 'operations' : canViewRequests ? 'requests' : 'notifications',
   );
   const [unreadNotifications, setUnreadNotifications] = useState(0);
 
@@ -246,8 +249,10 @@ function AppMain({ session, currentUser, onLogout }: AppMainProps) {
     setParticipantsByOp(prev => ({ ...prev, [operationId]: participants }));
   };
 
-  const handleOperationApproved = () => {
-    reloadOperations();
+  const handleOperationApproved = async (id:string) => {
+    await reloadOperations();
+    const created=(await fetchOperations()).find(o=>o.id===id);
+    if(created)setDetailOperation(toOperation(created));
     setActiveMainTab('operations');
   };
 
@@ -257,7 +262,10 @@ function AppMain({ session, currentUser, onLogout }: AppMainProps) {
       <OperationDetail
         operation={liveOperation}
         participants={participantsByOp[liveOperation.id] ?? []}
-        onClose={() => setDetailOperation(null)}
+        onClose={() => {setDetailOperation(null);reloadOperations();}}
+        refresh={async()=>{const records=await fetchOperations(); const item=records.find(r=>r.id===liveOperation.id);
+          if(!item){setDetailOperation(null);await reloadOperations();return;}
+          handleOperationUpdate(toOperation(item));handleParticipantsChange(item.id,toParticipants(item));}}
         onSave={async (op) => { await handleSaveOperation(op); }}
         onStatusChange={handleStatusChange}
         onOperationUpdate={handleOperationUpdate}
@@ -269,7 +277,7 @@ function AppMain({ session, currentUser, onLogout }: AppMainProps) {
         canStartPlanning={canStartPlanning && liveOperation.createdBy === currentUser.login}
         canFinalizeOperation={canFinalizeOperation && liveOperation.createdBy === currentUser.login}
         canLaunchOperation={canLaunchOperation && liveOperation.createdBy === currentUser.login}
-        canConfirmPasiv={canConfirmPasiv && (participantsByOp[liveOperation.id] ?? []).some(
+        canConfirmPasiv={(participantsByOp[liveOperation.id] ?? []).some(
           p => p.login === currentUser.login && p.role === 'chemist',
         )}
       />
@@ -296,11 +304,14 @@ function AppMain({ session, currentUser, onLogout }: AppMainProps) {
       </AppBar>
 
       <Container maxWidth="xl" sx={{ mt: 4, mb: 4 }}>
-        <Tabs
+        <Tabs variant="scrollable"
           value={activeMainTab}
           onChange={(_, v: MainTab) => setActiveMainTab(v)}
           sx={{ mb: 3 }}
         >
+          <Tab value="archive" label="Архив"/>
+          <Tab value="reports" label="Отчёты"/>
+          {(admin || isOrganizer) && <Tab value="organizations" label={admin ? 'Организации' : 'Шаблоны'} />}
           {showOperationsTab && <Tab value="operations" label="Операции" />}
           {canViewRequests && (
             <Tab
@@ -350,13 +361,15 @@ function AppMain({ session, currentUser, onLogout }: AppMainProps) {
         {activeMainTab === 'requests' && canViewRequests && (
           <RequestsTab
             currentUser={currentUser}
-            onOperationApproved={() => {
-              handleOperationApproved();
+            onOperationApproved={(id) => {
+              handleOperationApproved(id);
               reloadUnreadCount();
             }}
           />
         )}
 
+        {(activeMainTab==='archive'||activeMainTab==='reports') && <Records key={activeMainTab} reports={activeMainTab==='reports'} refresh={reloadOperations}/>}
+        {activeMainTab === 'organizations' && <Organizations admin={admin} />}
         {activeMainTab === 'notifications' && (
           <NotificationsTab
             onUnreadChange={setUnreadNotifications}

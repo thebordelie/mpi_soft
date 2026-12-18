@@ -252,7 +252,7 @@ export function Participants({ operationId, participants, onParticipantsChange, 
             )}
             {dialogMode === 'edit' && editingParticipant && (
               <Typography variant="body2" color="text.secondary">
-                @{editingParticipant.login} — {editingParticipant.name}
+                @{editingParticipant.login} - {editingParticipant.name}
               </Typography>
             )}
             <FormControl fullWidth error={!!errors.role}>

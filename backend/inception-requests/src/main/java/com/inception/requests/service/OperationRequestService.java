@@ -39,6 +39,7 @@ public class OperationRequestService {
         }
         if (hasPrivilege(principal, "INCEPTION_REVIEW_REQUEST")) {
             return requestRepository.findByOrganizerIdOrderByUpdatedAtDesc(principal.getId()).stream()
+                    .filter(r->r.getStatus()!=RequestStatus.draft)
                     .map(RequestMapper::toResponse)
                     .toList();
         }
@@ -69,7 +70,7 @@ public class OperationRequestService {
             request.setStatus(RequestStatus.draft);
         }
 
-        OperationRequest saved = requestRepository.save(request);
+        OperationRequest saved = requestRepository.saveAndFlush(request);
         if (saved.getStatus() == RequestStatus.pending) {
             notifyOrganizerNewRequest(saved);
         }
@@ -91,12 +92,20 @@ public class OperationRequestService {
             throw new RequestException("Редактирование доступно только для черновиков и заявок на рассмотрении");
         }
 
+        if (payload.getRevision()==null || request.getRevision()!=payload.getRevision())
+            throw new RequestException("Заявка уже изменена. Загрузите актуальную версию.");
+        if(request.getStatus()==RequestStatus.pending &&
+                ((payload.getName()!=null && !payload.getName().strip().equals(request.getName()))
+                || (payload.getOrganization()!=null && !payload.getOrganization().strip().equals(request.getOrganization()))
+                || (payload.getOrganizerLogin()!=null && !payload.getOrganizerLogin().strip().equalsIgnoreCase(request.getOrganizer().getLogin()))))
+            throw new RequestException("Для изменения названия, организации или адресата создайте новую заявку");
         RequestMapper.applyPayload(request, payload);
         if (payload.getOrganizerLogin() != null) {
             resolveOrganizer(request, payload.getOrganizerLogin());
         }
 
-        return RequestMapper.toResponse(requestRepository.save(request));
+        if (request.getStatus()==RequestStatus.pending) validateForSubmit(request);
+        return RequestMapper.toResponse(requestRepository.saveAndFlush(request));
     }
 
     @Transactional
@@ -117,10 +126,23 @@ public class OperationRequestService {
         request.setStatus(RequestStatus.pending);
         request.setSubmittedAt(Instant.now());
 
-        OperationRequest saved = requestRepository.save(request);
+        OperationRequest saved = requestRepository.saveAndFlush(request);
         notifyOrganizerNewRequest(saved);
 
         return RequestMapper.toResponse(saved);
+    }
+
+    @Transactional
+    public RequestResponse withdraw(Long id, long revision, UserPrincipal principal) {
+        requirePrivilege(principal,"INCEPTION_EDIT_REQUEST");
+        var request=requestRepository.findDetailedById(id).orElseThrow(()->new RequestException("Заявка не найдена"));
+        if (!request.getCustomer().getId().equals(principal.getId()) || request.getStatus()!=RequestStatus.pending)
+            throw new RequestException("Можно отозвать только свою заявку на рассмотрении");
+        if (revision!=request.getRevision()) throw new RequestException("Заявка уже изменена. Загрузите актуальную версию.");
+        request.setStatus(RequestStatus.withdrawn);
+        notificationService.notifyUser(request.getOrganizer(),NotificationType.request_withdrawn,
+                "Заявка отозвана",request.getName(),"request",id);
+        return RequestMapper.toResponse(requestRepository.saveAndFlush(request));
     }
 
     @Transactional
@@ -133,8 +155,8 @@ public class OperationRequestService {
         if (!request.getCustomer().getId().equals(principal.getId())) {
             throw new RequestException("Недостаточно прав для удаления заявки");
         }
-        if (request.getStatus() != RequestStatus.draft && request.getStatus() != RequestStatus.pending) {
-            throw new RequestException("Удаление доступно только для черновиков и заявок на рассмотрении");
+        if (request.getStatus() != RequestStatus.draft) {
+            throw new RequestException("Удаление доступно только для черновиков");
         }
 
         requestRepository.delete(request);
@@ -157,7 +179,7 @@ public class OperationRequestService {
         request.setStatus(RequestStatus.rejected);
         request.setRejectionReason(payload.getRejectionReason().trim());
 
-        OperationRequest saved = requestRepository.save(request);
+        OperationRequest saved = requestRepository.saveAndFlush(request);
         notificationService.notifyUser(
                 saved.getCustomer(),
                 NotificationType.request_rejected,
@@ -235,7 +257,7 @@ public class OperationRequestService {
 
         boolean isCustomer = request.getCustomer().getId().equals(principal.getId())
                 && hasPrivilege(principal, "INCEPTION_VIEW_OWN_REQUESTS");
-        boolean isOrganizer = request.getOrganizer() != null
+        boolean isOrganizer = request.getStatus()!=RequestStatus.draft && request.getOrganizer() != null
                 && request.getOrganizer().getId().equals(principal.getId())
                 && hasPrivilege(principal, "INCEPTION_REVIEW_REQUEST");
 
@@ -272,6 +294,10 @@ public class OperationRequestService {
         if (isBlank(request.getDescription())) {
             errors.add("Введите краткое описание");
         }
+        if (request.getTargetBirthDate()!=null && request.getTargetBirthDate().isAfter(java.time.LocalDate.now()))
+            errors.add("Дата рождения не может быть в будущем");
+        if (request.getPlannedDate()!=null && request.getPlannedDate().isBefore(java.time.LocalDate.now()))
+            errors.add("Планируемая дата уже прошла");
         if (request.getPlannedDate() == null) {
             errors.add("Укажите предполагаемую дату");
         }

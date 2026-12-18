@@ -46,6 +46,7 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class OperationLaunchService {
+    private final org.springframework.jdbc.core.JdbcTemplate db;
 
     private final InceptionOperationRepository operationRepository;
     private final OperationLaunchRepository launchRepository;
@@ -158,6 +159,11 @@ public class OperationLaunchService {
                 .findByOperationIdAndParticipantId(operationId, participantId)
                 .orElseThrow(() -> new RequestException("Подключение PASIV не найдено"));
 
+        var session=ensureLaunchSession(operation);
+        session.setCurrentStep(0);
+        session.setSedationReadiness(SedationReadiness.pending);
+        session.setSedationConfirmedAt(null);
+        session.setSedationConfirmedBy(null);
         connection.setConnectionStatus(PasivConnectionStatus.disconnected);
         connection.setChannelStatus(PasivChannelStatus.offline);
         connection.setSedationActive(false);
@@ -189,7 +195,7 @@ public class OperationLaunchService {
 
         eventService.recordEvent(operation, principal.getUsername(),
                 "Подтверждение готовности",
-                "Все участники подключены к PASIV — переход к подтверждению готовности к седации");
+                "Все участники подключены к PASIV - переход к подтверждению готовности к седации");
 
         return buildLaunchState(operation, launch, principal);
     }
@@ -197,13 +203,15 @@ public class OperationLaunchService {
     @Transactional
     public LaunchStateResponse confirmSedation(Long operationId, UserPrincipal principal) {
         InceptionOperation operation = loadOperationForLaunch(operationId, principal);
+        if (operation.getStatus()!=OperationStatus.launch)
+            throw new RequestException("Подготовка уже завершена");
         requireChemist(operation, principal);
-        accessService.requirePrivilege(principal, "INCEPTION_CONFIRM_PASIV_READINESS");
         OperationLaunch launch = ensureLaunchSession(operation);
 
         if (launch.getCurrentStep() < 1) {
             throw new RequestException("Сначала завершите мониторинг PASIV");
         }
+        if (!allParticipantsConnected(operationId)) throw new RequestException("Проверьте подключения участников");
         if (launch.getSedationReadiness() == SedationReadiness.confirmed) {
             return buildLaunchState(operation, launch, principal);
         }
@@ -233,8 +241,9 @@ public class OperationLaunchService {
             UserPrincipal principal
     ) {
         InceptionOperation operation = loadOperationForLaunch(operationId, principal);
+        if (operation.getStatus()!=OperationStatus.launch)
+            throw new RequestException("Подготовка уже завершена");
         requireChemist(operation, principal);
-        accessService.requirePrivilege(principal, "INCEPTION_CONFIRM_PASIV_READINESS");
         OperationLaunch launch = ensureLaunchSession(operation);
         OperationPlanning planning = loadPlanning(operation);
 
@@ -265,7 +274,11 @@ public class OperationLaunchService {
                 .build();
     }
 
-    @Transactional
+    private static class LaunchNotConfirmed extends RequestException {
+        LaunchNotConfirmed(){super("PASIV не подтвердил запуск. Восстановите связь.");}
+    }
+
+    @Transactional(noRollbackFor=LaunchNotConfirmed.class)
     public LaunchResultResponse executeLaunch(Long operationId, UserPrincipal principal) {
         InceptionOperation operation = loadOperationForLaunch(operationId, principal);
         accessService.requireOrganizerOwner(operation, principal);
@@ -293,6 +306,10 @@ public class OperationLaunchService {
 
         AppUser organizer = appUserRepository.findById(principal.getId())
                 .orElseThrow(() -> new RequestException("Пользователь не найден"));
+        if (!db.queryForObject("SELECT pasiv_online FROM operations WHERE id=? FOR UPDATE",Boolean.class,operationId)){
+            eventService.recordEvent(operation,principal.getLogin(),"Сбой запуска","PASIV не подтвердил запуск");
+            throw new LaunchNotConfirmed();
+        }
         Instant now = Instant.now();
         launch.setLaunchedAt(now);
         launch.setLaunchedBy(organizer);
@@ -315,31 +332,8 @@ public class OperationLaunchService {
                 .build();
     }
 
-    @Transactional
     public LaunchResultResponse completeOperation(Long operationId, UserPrincipal principal) {
-        InceptionOperation operation = accessService.loadOperationForView(operationId, principal);
-        accessService.requireOrganizerOwner(operation, principal);
-        accessService.requirePrivilege(principal, "INCEPTION_LAUNCH_OPERATION");
-
-        if (operation.getStatus() != OperationStatus.running) {
-            throw new RequestException("Завершить можно только операцию в статусе «Активна»");
-        }
-
-        OperationLaunch launch = ensureLaunchSession(operation);
-        operation.setStatus(OperationStatus.completed);
-        InceptionOperation saved = operationRepository.save(operation);
-
-        eventService.recordEvent(saved, principal.getUsername(),
-                "Завершение операции",
-                "Организатор @" + principal.getUsername()
-                        + " завершил операцию «" + saved.getName() + "»");
-        notifyParticipants(saved, "Операция завершена",
-                "Операция «" + saved.getName() + "» переведена в статус «Завершена»");
-
-        return LaunchResultResponse.builder()
-                .operation(toOperationResponse(saved))
-                .launch(buildLaunchState(saved, launch, principal))
-                .build();
+        throw new RequestException("Для завершения укажите итог в разделе мониторинга");
     }
 
     private void syncPasivConnections(InceptionOperation operation) {
@@ -390,8 +384,7 @@ public class OperationLaunchService {
                 .allMatch(c -> c.getConnectionStatus() == PasivConnectionStatus.connected);
         boolean isOrganizer = accessService.isOrganizerOwner(operation, principal)
                 && accessService.hasPrivilege(principal, "INCEPTION_LAUNCH_OPERATION");
-        boolean isChemist = accessService.hasParticipantRole(operationId, principal.getId(), ParticipantRole.chemist)
-                && accessService.hasPrivilege(principal, "INCEPTION_CONFIRM_PASIV_READINESS");
+        boolean isChemist = accessService.hasParticipantRole(operationId, principal.getId(), ParticipantRole.chemist);
         boolean launchPhase = operation.getStatus() == OperationStatus.launch
                 || operation.getStatus() == OperationStatus.running;
         int step = operation.getStatus() == OperationStatus.running ? 2 : launch.getCurrentStep();
@@ -462,11 +455,13 @@ public class OperationLaunchService {
 
     private boolean allParticipantsConnected(Long operationId) {
         List<PasivConnection> connections = pasivConnectionRepository.findByOperationIdOrderByIdAsc(operationId);
-        return !connections.isEmpty() && connections.stream()
+        return !connections.isEmpty() && connections.size()==participantRepository.findByOperationId(operationId).size()
+                && connections.stream()
                 .allMatch(c -> c.getConnectionStatus() == PasivConnectionStatus.connected);
     }
 
     private InceptionOperation loadOperationForLaunch(Long operationId, UserPrincipal principal) {
+        db.queryForList("SELECT id FROM operations WHERE id=? FOR UPDATE",operationId);
         InceptionOperation operation = accessService.loadOperationForView(operationId, principal);
         if (operation.getStatus() != OperationStatus.launch && operation.getStatus() != OperationStatus.running) {
             throw new RequestException("Запуск доступен только для операций в статусе «Запуск» или «Активна»");
@@ -475,8 +470,9 @@ public class OperationLaunchService {
     }
 
     private void requirePasivManagement(InceptionOperation operation, UserPrincipal principal) {
+        if (operation.getStatus()!=OperationStatus.launch)
+            throw new RequestException("Подготовка уже завершена");
         requireChemist(operation, principal);
-        accessService.requirePrivilege(principal, "INCEPTION_CONFIRM_PASIV_READINESS");
     }
 
     private void requireChemist(InceptionOperation operation, UserPrincipal principal) {

@@ -71,6 +71,9 @@ public class InceptionOperation {
     @Column(name = "updated_at", nullable = false)
     private Instant updatedAt;
 
+    @Column(name="archived_at",insertable=false,updatable=false)
+    private Instant archivedAt;
+
     @PrePersist
     void onCreate() {
         Instant now = Instant.now();

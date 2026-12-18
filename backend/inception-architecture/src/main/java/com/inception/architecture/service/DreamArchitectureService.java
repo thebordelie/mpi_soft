@@ -12,6 +12,7 @@ import com.inception.auth.entity.AppUser;
 import com.inception.auth.repository.AppUserRepository;
 import com.inception.auth.security.UserPrincipal;
 import com.inception.core.entity.InceptionOperation;
+import com.inception.core.entity.ParticipantRole;
 import com.inception.core.entity.NotificationType;
 import com.inception.core.entity.OperationParticipant;
 import com.inception.core.entity.OperationPlanning;
@@ -114,7 +115,6 @@ public class DreamArchitectureService {
         InceptionOperation operation = accessService.loadOperationForView(operationId, principal);
         OperationPlanning planning = loadPlanning(operation);
         ensureArchitectureEditable(operation, planning, principal);
-        accessService.requirePrivilege(principal, "INCEPTION_FIX_DREAM_ARCHITECTURE");
 
         List<DreamLevel> levels = dreamLevelRepository.findByOperationIdOrderBySortOrderAscIdAsc(operationId);
         if (levels.isEmpty()) {
@@ -160,6 +160,11 @@ public class DreamArchitectureService {
             if (level.getId() != null && level.getId().equals(parentId)) {
                 throw new RequestException("Уровень не может быть родителем самого себя");
             }
+            var seen = new java.util.HashSet<Long>();
+            for (DreamLevel ancestor=parent; ancestor!=null; ancestor=ancestor.getParentLevel()) {
+                if (!seen.add(ancestor.getId()) || ancestor.getId().equals(level.getId()))
+                    throw new RequestException("Циклическая связь уровней сна");
+            }
             level.setParentLevel(parent);
         } else {
             level.setParentLevel(null);
@@ -204,7 +209,7 @@ public class DreamArchitectureService {
         if (planning.isArchitectureFixed()) {
             throw new RequestException("Архитектура сна уже зафиксирована");
         }
-        accessService.requirePrivilege(principal, "INCEPTION_MANAGE_DREAM_ARCHITECTURE");
+        accessService.requireParticipantRole(operation, principal, ParticipantRole.architect);
     }
 
     private OperationPlanning loadPlanning(InceptionOperation operation) {

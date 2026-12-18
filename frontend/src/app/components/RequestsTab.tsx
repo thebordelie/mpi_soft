@@ -1,3 +1,4 @@
+import { apiFetch } from '../api/client';
 import { useState, useEffect, useCallback } from 'react';
 import {
   Box, Typography, Button, Card, CardContent, Chip, Stack,
@@ -27,24 +28,20 @@ const GOALS: { value: RequestGoal; label: string }[] = [
   { value: 'training', label: 'Тренировочная операция' },
 ];
 
-const PARTICIPANT_ROLES: { value: ParticipantRole; label: string }[] = [
-  { value: 'architect', label: 'Архитектор' },
-  { value: 'chemist', label: 'Химик' },
-  { value: 'impersonator', label: 'Имперсонатор' },
-  { value: 'extractor', label: 'Извлекатель' },
-];
+
 
 const STATUS_LABELS: Record<RequestStatus, string> = {
-  draft: 'Черновик', pending: 'На рассмотрении',
+  withdrawn: 'Отозвана', draft: 'Черновик', pending: 'На рассмотрении',
   approved: 'Одобрена', rejected: 'Отклонена',
 };
 
 const STATUS_COLORS: Record<RequestStatus, 'default' | 'warning' | 'success' | 'error'> = {
-  draft: 'default', pending: 'warning', approved: 'success', rejected: 'error',
+  withdrawn: 'default', draft: 'default', pending: 'warning', approved: 'success', rejected: 'error',
 };
 
 const STATUS_ICONS: Record<RequestStatus, React.ReactNode> = {
   draft: <Edit sx={{ fontSize: 16 }} />,
+  withdrawn: <Cancel/>,
   pending: <HourglassEmpty sx={{ fontSize: 16 }} />,
   approved: <CheckCircle sx={{ fontSize: 16 }} />,
   rejected: <Cancel sx={{ fontSize: 16 }} />,
@@ -60,7 +57,7 @@ interface ReviewStep { type: 'review' | 'participants' }
 
 interface RequestsTabProps {
   currentUser: User;
-  onOperationApproved: () => void;
+  onOperationApproved: (id:string) => void;
 }
 
 export function RequestsTab({
@@ -84,11 +81,10 @@ export function RequestsTab({
   const [reviewRequest, setReviewRequest] = useState<OperationRequest | null>(null);
   const [reviewStep, setReviewStep] = useState<ReviewStep['type']>('review');
 
-  const [tempParticipants, setTempParticipants] = useState<Participant[]>([]);
-  const [participantLogin, setParticipantLogin] = useState('');
-  const [participantRole, setParticipantRole] = useState<ParticipantRole | ''>('');
+  const [choices,setChoices]=useState<{id:number,published:number,label:string,plan:any}[]>([]);
+  const [chosen,choose]=useState(0);
   const [participantError, setParticipantError] = useState('');
-  const [addingParticipant, setAddingParticipant] = useState(false);
+
   const [confirming, setConfirming] = useState(false);
 
   const [rejectDialogId, setRejectDialogId] = useState<string | null>(null);
@@ -145,6 +141,9 @@ export function RequestsTab({
     if (!form.name.trim()) e.name = 'Введите название операции';
     if (!form.description.trim()) e.description = 'Введите краткое описание';
     if (!form.plannedDate) e.plannedDate = 'Укажите предполагаемую дату';
+    const today=new Date().toLocaleDateString('sv-SE');
+    if(form.plannedDate && form.plannedDate<today)e.plannedDate='Дата уже прошла';
+    if(form.targetBirthDate>today)e.targetBirthDate='Дата рождения не может быть в будущем';
     if (!form.targetFullName.trim()) e.targetFullName = 'Введите ФИО объекта';
     if (!form.targetBirthDate) e.targetBirthDate = 'Укажите дату рождения объекта';
     if (!form.targetDescription.trim()) e.targetDescription = 'Введите краткую характеристику объекта';
@@ -159,7 +158,7 @@ export function RequestsTab({
   };
 
   const handleSubmit = async (asDraft = false) => {
-    const payload = formToPayload(form);
+    const payload = {...formToPayload(form),revision:editingRequest?.revision};
 
     if (asDraft) {
       setSaving(true);
@@ -181,29 +180,13 @@ export function RequestsTab({
     }
 
     const valid = validate();
-    if (!valid) {
-      setSaving(true);
-      try {
-        if (editingRequest) {
-          await updateRequest(editingRequest.id, payload);
-        } else {
-          const created = await createRequest(payload, false);
-          setEditingRequest(created);
-        }
-        await reloadRequests();
-      } catch (err) {
-        setErrors({ _form: err instanceof ApiError ? err.message : 'Ошибка сохранения черновика' });
-      } finally {
-        setSaving(false);
-      }
-      return;
-    }
+    if (!valid) return;
 
     setSaving(true);
     try {
       if (editingRequest) {
         await updateRequest(editingRequest.id, payload);
-        await submitRequest(editingRequest.id);
+        if (editingRequest.status==='draft') await submitRequest(editingRequest.id);
       } else {
         await createRequest(payload, true);
       }
@@ -224,39 +207,15 @@ export function RequestsTab({
   const openReview = (req: OperationRequest) => {
     setReviewRequest(req);
     setReviewStep('review');
-    setTempParticipants([]);
-    setParticipantLogin('');
-    setParticipantRole('');
-    setParticipantError('');
-  };
-
-  const handleAddTempParticipant = async () => {
-    setParticipantError('');
-    const login = participantLogin.trim();
-    if (!login) { setParticipantError('Введите логин участника'); return; }
-    if (!participantRole) { setParticipantError('Выберите роль'); return; }
-
-    if (tempParticipants.find(p => p.login.toLowerCase() === login.toLowerCase())) {
-      setParticipantError(`Участник @${login} уже добавлен в команду`);
-      return;
-    }
-
-    setAddingParticipant(true);
-    try {
-      const user = await lookupUser(login);
-      setTempParticipants(prev => [...prev, {
-        id: Date.now().toString(),
-        login: user.login,
-        name: user.fullName,
-        role: participantRole as ParticipantRole,
-      }]);
-      setParticipantLogin('');
-      setParticipantRole('');
-    } catch (err) {
-      setParticipantError(err instanceof ApiError ? err.message : 'Не удалось найти пользователя');
-    } finally {
-      setAddingParticipant(false);
-    }
+    setParticipantError(''); choose(0); setChoices([]);
+    apiFetch<{id:number,name:string}[]>('/api/organizations').then(async orgs=>{
+      const items=await Promise.all(orgs.map(async org=>
+        (await apiFetch<any[]>('/api/organizations/'+org.id+'/templates')).map(t=>{
+          const plan=JSON.parse(t.plan);
+          return {...t,plan,label:org.name+' · '+plan.name+' v'+t.published};
+        })));
+      setChoices(items.flat());
+    }).catch(e=>setParticipantError(e.message));
   };
 
   const handleConfirm = async () => {
@@ -264,13 +223,11 @@ export function RequestsTab({
     setConfirming(true);
     setParticipantError('');
     try {
-      await approveRequest(
-        reviewRequest.id,
-        tempParticipants.map(p => ({ login: p.login, role: p.role })),
-      );
+      const selected=choices.find(t=>t.id===chosen);
+      const result=await approveRequest(reviewRequest.id, reviewRequest.revision!, selected?.id, selected?.published);
       await reloadRequests();
       setReviewRequest(null);
-      onOperationApproved();
+      onOperationApproved(result.operation.id);
     } catch (err) {
       setParticipantError(err instanceof ApiError ? err.message : 'Не удалось создать операцию');
     } finally {
@@ -355,6 +312,10 @@ export function RequestsTab({
                   </Box>
 
                   <Box sx={{ display: 'flex', gap: 0.5, ml: 1, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                    {isOrganizer && req.status==='approved' && <Button onClick={async()=>{
+                      try {const result=await approveRequest(req.id,req.revision!);onOperationApproved(result.operation.id);}
+                      catch(e){alert((e as Error).message);}
+                    }}>Открыть операцию</Button>}
                     {isOrganizer && req.status === 'pending' && (
                       <Button size="small" variant="contained" startIcon={<Visibility />}
                         onClick={() => openReview(req)}>
@@ -366,7 +327,13 @@ export function RequestsTab({
                         Редактировать
                       </Button>
                     )}
-                    {isCustomer && (
+                    {isCustomer && req.status==='pending' && <Button color="error" onClick={async()=>{
+                      if(!confirm('Отозвать заявку? Организатор больше не сможет её одобрить.')) return;
+                      try { await apiFetch('/api/requests/'+req.id+'/withdraw?revision='+req.revision,{method:'POST'}); }
+                      catch(e){alert((e as Error).message);}
+                      await reloadRequests();
+                    }}>Отозвать</Button>}
+                    {isCustomer && req.status==='draft' && (
                       <Button size="small" color="error" startIcon={<Delete />}
                         onClick={async () => {
                           if (!confirm('Удалить заявку?')) return;
@@ -397,21 +364,21 @@ export function RequestsTab({
                   <Grid container spacing={2}>
                     <Grid item xs={12} md={6}>
                       <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>Описание</Typography>
-                      <Typography variant="body2" sx={{ mb: 1.5 }}>{req.description || '—'}</Typography>
+                      <Typography variant="body2" sx={{ mb: 1.5 }}>{req.description || '-'}</Typography>
                       <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>Цель</Typography>
-                      <Typography variant="body2" sx={{ mb: 1.5 }}>{GOALS.find(g => g.value === req.goal)?.label || '—'}</Typography>
+                      <Typography variant="body2" sx={{ mb: 1.5 }}>{GOALS.find(g => g.value === req.goal)?.label || '-'}</Typography>
                       <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>Планируемая дата</Typography>
-                      <Typography variant="body2">{req.plannedDate ? new Date(req.plannedDate).toLocaleDateString('ru-RU') : '—'}</Typography>
+                      <Typography variant="body2">{req.plannedDate ? new Date(req.plannedDate).toLocaleDateString('ru-RU') : '-'}</Typography>
                     </Grid>
                     <Grid item xs={12} md={6}>
                       <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>Объект воздействия</Typography>
-                      <Typography variant="body2">{req.targetFullName || '—'}</Typography>
+                      <Typography variant="body2">{req.targetFullName || '-'}</Typography>
                       {req.targetBirthDate && <Typography variant="caption" color="text.secondary">{new Date(req.targetBirthDate).toLocaleDateString('ru-RU')}</Typography>}
                       <Typography variant="body2" sx={{ mt: 0.5, mb: 1.5 }}>{req.targetDescription}</Typography>
                       <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>Желаемый результат</Typography>
-                      <Typography variant="body2" sx={{ mb: 1.5 }}>{req.desiredResult || '—'}</Typography>
+                      <Typography variant="body2" sx={{ mb: 1.5 }}>{req.desiredResult || '-'}</Typography>
                       <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 600 }}>Критерии успеха</Typography>
-                      <Typography variant="body2">{req.successCriteria || '—'}</Typography>
+                      <Typography variant="body2">{req.successCriteria || '-'}</Typography>
                     </Grid>
                   </Grid>
                 </Collapse>
@@ -426,14 +393,14 @@ export function RequestsTab({
           <>
             <DialogTitle sx={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <Box>
-                {reviewStep === 'review' ? 'Просмотр заявки' : 'Добавление участников'}
+                {reviewStep === 'review' ? 'Просмотр заявки' : 'Выбор плана'}
                 <Chip label={STATUS_LABELS[reviewRequest.status]} color={STATUS_COLORS[reviewRequest.status]}
                   size="small" sx={{ ml: 1.5 }} />
               </Box>
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
                 <Chip label="1. Заявка" size="small" color={reviewStep === 'review' ? 'primary' : 'default'} />
                 <ArrowForward sx={{ fontSize: 14, color: 'text.disabled' }} />
-                <Chip label="2. Участники" size="small" color={reviewStep === 'participants' ? 'primary' : 'default'} />
+                <Chip label="2. План" size="small" color={reviewStep === 'participants' ? 'primary' : 'default'} />
               </Box>
             </DialogTitle>
 
@@ -447,11 +414,11 @@ export function RequestsTab({
                     <Box sx={{ display: 'flex', gap: 3 }}>
                       <Box>
                         <Typography variant="caption" color="text.secondary">Цель</Typography>
-                        <Typography variant="body2">{GOALS.find(g => g.value === reviewRequest.goal)?.label || '—'}</Typography>
+                        <Typography variant="body2">{GOALS.find(g => g.value === reviewRequest.goal)?.label || '-'}</Typography>
                       </Box>
                       <Box>
                         <Typography variant="caption" color="text.secondary">Планируемая дата</Typography>
-                        <Typography variant="body2">{reviewRequest.plannedDate ? new Date(reviewRequest.plannedDate).toLocaleDateString('ru-RU') : '—'}</Typography>
+                        <Typography variant="body2">{reviewRequest.plannedDate ? new Date(reviewRequest.plannedDate).toLocaleDateString('ru-RU') : '-'}</Typography>
                       </Box>
                       <Box>
                         <Typography variant="caption" color="text.secondary">Заказчик</Typography>
@@ -459,7 +426,7 @@ export function RequestsTab({
                       </Box>
                       <Box>
                         <Typography variant="caption" color="text.secondary">Организация</Typography>
-                        <Typography variant="body2">{reviewRequest.organization || '—'}</Typography>
+                        <Typography variant="body2">{reviewRequest.organization || '-'}</Typography>
                       </Box>
                     </Box>
                   </Paper>
@@ -492,60 +459,19 @@ export function RequestsTab({
                 </Stack>
               ) : (
                 <Box>
-                  <Alert severity="info" sx={{ mb: 2 }}>
-                    Добавьте участников операции. После нажатия «Подтвердить заявку» операция будет создана со статусом <strong>Планирование</strong>.
-                  </Alert>
-
-                  <Paper variant="outlined" sx={{ p: 2, mb: 2 }}>
-                    <Typography variant="subtitle2" sx={{ mb: 1.5 }}>Добавить участника</Typography>
-                    {participantError && <Alert severity="error" sx={{ mb: 1.5 }}>{participantError}</Alert>}
-                    <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 2, alignItems: 'flex-start' }}>
-                      <TextField
-                        label="Логин участника"
-                        value={participantLogin}
-                        size="small"
-                        onChange={e => { setParticipantLogin(e.target.value); setParticipantError(''); }}
-                        placeholder="например: ivanov"
-                        sx={{ flex: '1 1 220px', minWidth: 200 }}
-                      />
-                      <FormControl size="small" sx={{ flex: '1 1 200px', minWidth: 180 }}>
-                        <InputLabel>Роль</InputLabel>
-                        <Select value={participantRole} label="Роль"
-                          onChange={e => { setParticipantRole(e.target.value as ParticipantRole); setParticipantError(''); }}>
-                          {PARTICIPANT_ROLES.map(r => <MenuItem key={r.value} value={r.value}>{r.label}</MenuItem>)}
-                        </Select>
-                      </FormControl>
-                      <Button variant="contained" startIcon={<Add />} onClick={handleAddTempParticipant}
-                        disabled={addingParticipant}
-                        sx={{ height: 40, flex: '0 0 auto', alignSelf: 'flex-start', px: 3 }}>
-                        {addingParticipant ? 'Поиск…' : 'Добавить'}
-                      </Button>
-                    </Box>
-                  </Paper>
-
-                  {tempParticipants.length === 0 ? (
-                    <Typography variant="body2" color="text.secondary" sx={{ textAlign: 'center', py: 2 }}>
-                      Участники не добавлены
-                    </Typography>
-                  ) : (
-                    <List dense>
-                      {tempParticipants.map(p => (
-                        <ListItem key={p.id} divider
-                          sx={{ bgcolor: 'background.paper', borderRadius: 1, mb: 0.5 }}>
-                          <ListItemText
-                            primary={p.name}
-                            secondary={`@${p.login} · ${PARTICIPANT_ROLES.find(r => r.value === p.role)?.label}`}
-                          />
-                          <ListItemSecondaryAction>
-                            <IconButton size="small" edge="end"
-                              onClick={() => setTempParticipants(prev => prev.filter(x => x.id !== p.id))}>
-                              <Delete fontSize="small" />
-                            </IconButton>
-                          </ListItemSecondaryAction>
-                        </ListItem>
-                      ))}
-                    </List>
-                  )}
+                  {participantError && <Alert severity="error">{participantError}</Alert>}
+                  <TextField select fullWidth label="Начальный план" value={chosen} sx={{mt:2}}
+                    onChange={e=>choose(Number(e.target.value))}>
+                    <MenuItem value={0}>Пустой план</MenuItem>
+                    {choices.map(t=><MenuItem key={t.id} value={t.id}
+                      disabled={!!t.plan.goal && t.plan.goal!==reviewRequest.goal}>{t.label} · {t.plan.goal||'Любая цель'}</MenuItem>)}
+                  </TextField>
+                  {choices.filter(t=>t.id===chosen).map(({plan:p,id})=><Box key={id} sx={{mt:2}}>
+                    <Typography>{p.description} · {p.scope}</Typography>
+                    <Typography>Ролей - {p.roles.length}. Уровней - {p.levels.length}.</Typography>
+                    {p.levels.map((l:any)=><Typography key={l.id}>{l.name} · {l.goal} · Сценариев {l.scenarios.length} · Седаций {l.sedation.length}</Typography>)}
+                  </Box>)}
+                  <Alert severity="info" sx={{mt:2}}>Команда назначается после создания операции. Шаблоны с другой целью недоступны.</Alert>
                 </Box>
               )}
             </DialogContent>
@@ -561,7 +487,7 @@ export function RequestsTab({
                 {reviewStep === 'review' ? (
                   <Button variant="contained" startIcon={<Group />}
                     onClick={() => setReviewStep('participants')}>
-                    Перейти к добавлению участников
+                    Выбрать план
                   </Button>
                 ) : (
                   <Button variant="contained" color="success" startIcon={<CheckCircle />}
@@ -607,14 +533,14 @@ export function RequestsTab({
               <CardContent>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>Общие сведения</Typography>
                 <Stack spacing={2}>
-                  <TextField label="Название операции" value={form.name} required fullWidth
+                  <TextField label="Название операции" disabled={editingRequest?.status==='pending'} value={form.name} required fullWidth
                     onChange={e => f('name', e.target.value)} error={!!errors.name} helperText={errors.name} />
                   <TextField label="Краткое описание" value={form.description} required fullWidth multiline rows={3}
                     onChange={e => f('description', e.target.value)} error={!!errors.description} helperText={errors.description} />
                   <TextField label="Предполагаемая дата проведения" type="date" value={form.plannedDate} required fullWidth
                     onChange={e => f('plannedDate', e.target.value)} error={!!errors.plannedDate} helperText={errors.plannedDate}
                     InputLabelProps={{ shrink: true }} />
-                  <TextField label="Организация" value={form.organization} required fullWidth
+                  <TextField label="Организация" disabled={editingRequest?.status==='pending'} value={form.organization} required fullWidth
                     onChange={e => f('organization', e.target.value)} error={!!errors.organization} helperText={errors.organization}
                     placeholder="Название компании заказчика" />
                 </Stack>
@@ -674,7 +600,7 @@ export function RequestsTab({
             <Card variant="outlined">
               <CardContent>
                 <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 2 }}>Организатор</Typography>
-                <TextField label="Логин организатора" value={form.organizerLogin} required fullWidth
+                <TextField label="Логин организатора" disabled={editingRequest?.status==='pending'} value={form.organizerLogin} required fullWidth
                   onChange={e => f('organizerLogin', e.target.value)} error={!!errors.organizerLogin} helperText={errors.organizerLogin}
                   placeholder="например: thebo" />
                 {organizers.length > 0 && (
@@ -687,12 +613,13 @@ export function RequestsTab({
           </Box>
         </DialogContent>
         <DialogActions sx={{ px: 3, py: 2, gap: 1 }}>
+          {errors._form && editingRequest && <Button onClick={async()=>{await reloadRequests();setFormOpen(false);}}>Загрузить актуальный список</Button>}
           <Button onClick={() => setFormOpen(false)} disabled={saving}>Отмена</Button>
-          <Button variant="outlined" onClick={() => handleSubmit(true)} disabled={saving}>
+          {editingRequest?.status!=='pending' && <Button variant="outlined" onClick={() => handleSubmit(true)} disabled={saving}>
             {saving ? 'Сохранение…' : 'Сохранить черновик'}
-          </Button>
+          </Button>}
           <Button variant="contained" onClick={() => handleSubmit(false)} startIcon={<Add />} disabled={saving}>
-            {saving ? 'Отправка…' : 'Отправить заявку'}
+            {saving ? 'Сохранение…' : editingRequest?.status==='pending'?'Сохранить изменения':'Отправить заявку'}
           </Button>
         </DialogActions>
       </Dialog>

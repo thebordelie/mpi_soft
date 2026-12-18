@@ -9,6 +9,7 @@ import lombok.Setter;
 @Getter
 @Setter
 public class RequestPayload {
+    private Long revision;
 
     @Size(max = 200)
     private String name = "";
